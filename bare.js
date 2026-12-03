@@ -31,7 +31,8 @@ module.exports = class PearRuntime extends ReadyResource {
     this.updater = new PearRuntimeUpdater({
       ...opts,
       app: appPath,
-      skipUpdate: this._skipUpdate.bind(this)
+      skipUpdate: () => this.skipUpdate?.(),
+      skipCheckout: this._skipCheckout.bind(this)
     })
     this.updater.on('updated', () => this._writeManifest())
 
@@ -62,10 +63,8 @@ module.exports = class PearRuntime extends ReadyResource {
     return this.updater.drive.clearAll()
   }
 
-  async _skipUpdate() {
-    if (this.skipUpdate && (await this.skipUpdate())) return true
-    await this.updater.drive.update()
-    const buffer = await this.updater.drive.get('/pear.json')
+  async _skipCheckout(checkout) {
+    const buffer = await checkout.get('/pear.json')
     const minver = buffer && JSON.parse(buffer).updates?.minver
     if (!minver) return false
     const current = semver.Version.parse(this.updater.version)
