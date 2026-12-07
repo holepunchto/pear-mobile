@@ -2,7 +2,7 @@ const { test } = require('brittle')
 const Corestore = require('corestore')
 const PearRuntime = require('../bare')
 
-test('clearUpgradeDrive clears cached content and retains metadata', async (t) => {
+async function createRuntime(t) {
   const dir = await t.tmp()
   const store = new Corestore(dir)
   const core = store.get({ name: 'upgrade' })
@@ -15,6 +15,7 @@ test('clearUpgradeDrive clears cached content and retains metadata', async (t) =
     swarm: { destroy: () => Promise.resolve() },
     upgrade,
     name: 'app',
+    version: '1.0.0',
     updates: false
   })
   t.teardown(async () => {
@@ -22,6 +23,11 @@ test('clearUpgradeDrive clears cached content and retains metadata', async (t) =
     await store.close()
   })
   await runtime.ready()
+  return runtime
+}
+
+test('clearUpgradeDrive clears cached content and retains metadata', async (t) => {
+  const runtime = await createRuntime(t)
   const drive = runtime.updater.drive
   await drive.put('/update', Buffer.from('downloaded update'))
   t.ok(await drive.has('/update'))

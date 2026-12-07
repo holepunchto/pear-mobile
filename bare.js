@@ -2,7 +2,6 @@ const PearRuntimeUpdater = require('pear-runtime-updater')
 const ReadyResource = require('ready-resource')
 const Corestore = require('corestore')
 const Hyperswarm = require('hyperswarm')
-const semver = require('bare-semver')
 const { platform, arch } = require('which-runtime')
 const path = require('bare-path')
 const dir = require('bare-storage')
@@ -32,9 +31,10 @@ module.exports = class PearRuntime extends ReadyResource {
       ...opts,
       app: appPath,
       skipUpdate: () => this.skipUpdate?.(),
-      skipCheckout: this._skipCheckout.bind(this)
+      checkMinVersion: true
     })
     this.updater.on('updated', () => this._writeManifest())
+    this.updater.on('minver-required', (update) => this.emit('minver-required', update))
 
     this.ready().catch(noop)
   }
@@ -61,16 +61,6 @@ module.exports = class PearRuntime extends ReadyResource {
   async clearUpgradeDrive() {
     await this.ready()
     return this.updater.drive.clearAll()
-  }
-
-  async _skipCheckout(checkout) {
-    const buffer = await checkout.get('/pear.json')
-    const minver = buffer && JSON.parse(buffer).updates?.minver
-    if (!minver) return false
-    const current = semver.Version.parse(this.updater.version)
-    const skip = current.compare(semver.Version.parse(minver)) < 0
-    if (skip) this.emit('minver-required', { minver, version: this.updater.version })
-    return skip
   }
 
   async _writeManifest() {
