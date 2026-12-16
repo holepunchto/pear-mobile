@@ -4,6 +4,7 @@ const Corestore = require('corestore')
 const Hyperswarm = require('hyperswarm')
 const { platform, arch } = require('which-runtime')
 const path = require('bare-path')
+const { Version } = require('bare-semver')
 const dir = require('bare-storage')
 const fs = require('bare-fs')
 const host = platform + '-' + arch
@@ -26,11 +27,21 @@ module.exports = class PearRuntime extends ReadyResource {
     this.skipUpdate = opts.skipUpdate || null
 
     const appPath = opts.app || path.join(opts.dir, 'pear-runtime', 'ota')
+    const tried = readLastTriedVersion(opts.dir)
     if (!fs.existsSync(appPath)) fs.mkdirSync(appPath, { recursive: true, force: true })
     this.updater = new PearRuntimeUpdater({
       ...opts,
       app: appPath,
-      skipUpdate: () => this.skipUpdate?.(),
+      skipUpdate: async () => {
+        if (this.skipUpdate && (await this.skipUpdate())) return true
+        const { drive, version } = this.updater
+        if (!tried || tried.compare(Version.parse(version)) <= 0) return false
+
+        const manifest = await drive.get('/package.json')
+        if (!manifest) return true
+        const remote = Version.parse(JSON.parse(manifest).version)
+        return tried.compare(remote) >= 0
+      },
       checkMinVersion: true
     })
     this.updater.on('updated', () => this._writeManifest())
@@ -72,6 +83,16 @@ module.exports = class PearRuntime extends ReadyResource {
       buffer
     )
     await co.close()
+  }
+}
+
+function readLastTriedVersion(dir) {
+  try {
+    const file = path.join(dir, 'pear-runtime', 'boot.json')
+    const { tried } = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return tried ? Version.parse(tried) : null
+  } catch {
+    return null
   }
 }
 
