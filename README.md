@@ -48,30 +48,37 @@ npx expo install expo-build-properties
 
 In a plain React Native project, raise `minSdkVersion` in `android/build.gradle` directly.
 
-Booting an applied OTA bundle is native behavior and is not part of this module. See [pear-runtime-react-native](https://github.com/holepunchto/pear-runtime-react-native) for the Expo config plugin and Metro config that make release builds load it.
+Native code selects the bundle to load. See [pear-runtime-react-native](https://github.com/holepunchto/pear-runtime-react-native) for the Expo config plugin and boot guard.
 
 ## Usage
 
+In React Native, start the worker from the root component. If you use the [native boot guard](https://github.com/holepunchto/pear-runtime-react-native#boot-control), confirm the running bundle before calling `PearRuntime.run()`.
+
 ```js
-// react-native
 import PearRuntime from 'pear-mobile'
 import { useEffect } from 'react'
 import bundle from './worker.bundle.js'
 
 export default function App() {
   useEffect(() => {
-    const IPC = PearRuntime.run('/worker.bundle', bundle, [...args])
+    const IPC = PearRuntime.run('/worker.bundle', bundle, [])
+    return () => IPC.destroy()
   }, [])
-}
 
-// bare worker
+  return null
+}
+```
+
+In the Bare worker, create the runtime and listen for updates.
+
+```js
 const PearRuntime = require('pear-mobile')
 const { version, upgrade, productName } = require('./package.json')
 
-const runtime = new PearRuntime({ version, upgrade, name: productName })
-runtime.updater.on('updated', async () => {
-  await runtime.updater.applyUpdate()
-  console.log('restart for update')
+const pear = new PearRuntime({ version, upgrade, name: productName })
+pear.updater.on('updated', async () => {
+  await pear.updater.applyUpdate()
+  console.log('Restart the app to load the update.')
 })
 ```
 
@@ -108,56 +115,61 @@ The runtime takes its identity from the application's `package.json`:
 
 ## API
 
-`pear-mobile` can be used in 2 different enviornmenets: in `react-native` to start workers and manage piping and inside a `bare` worker to manage OTA updates.
+### React Native
 
-### React-Native
+#### `const IPC = PearRuntime.run(filename, bundle, argv)`
 
-#### `IPC <stream.Duplex> = PearRuntime.run(specifier, bundle, args = [])`
+Starts a [Bare](https://github.com/holepunchto/bare) worker and returns a duplex stream. The worker accesses the other end of the stream through `Bare.IPC`.
 
-Start a [bare](https://github.com/holepunchto/bare) worker thread.
-Returns a duplex stream, the `IPC` pipe.
-
-In the worker, `Bare.IPC` is the other end of the pipe.
-
-> [!IMPORTANT]
-> `specifier` must have the following format: `"/specifier.bundle"`
+- **`filename`** is the bundle's path inside the worker, such as `'/worker.bundle'`.
+- **`bundle`** is the [bundled worker](#workers) imported by the app.
+- **`argv`** is an array of strings passed to the worker as `Bare.argv`. Pass `[]` for no arguments.
 
 ### Bare
 
 #### `const pear = new PearRuntime(opts)`
 
-Create a pear Object. `opts` may include:
+Creates the runtime inside the worker. Only `upgrade` and `name` are required.
 
-- **`dir`** Directory to store data (e.g. app data dir). Defaults to devices standard persistant dir.
-- **`upgrade`** – (required) Pear link for OTA updates (e.g. from `package.json` `upgrade` field).
-- **`name`** - (required) The package.json productName of the app.
-- **`store`** - (optional) pass a [Corestore](https://github.com/holepunchto/corestore) to be used for updates. If passed `swarm` must also be passed. The `store` should be replicated over the `swarm`.
-- **`swarm`** - (optional) pass a [Hyperswarm](https://github.com/holepunchto/hyperswarm) to be used for swarming updates. If passed `store` must also be passed. The `store` should be replicated over the `swarm`.
-- **`app`** – (optional) The path to the local OTA react-native bundle as booted from native code. (defaults to [pear-runtime-react-native](https://github.com/holepunchto/pear-runtime-react-native) default)
-- **`version`** – (optional) Current app version (i.e. from `package.json`); used for update checks (defaults to `'0.0.0-0'`).
-- **`updates`** – (optional) Set to `false` to disable P2P OTA updates.
-- **`storage`** – (optional) Saves the app storage path.
-- **`skipUpdate`** - (optional) additional skipUpdate logic
+| Option       | Description                                                                                                | Default                                            |
+| ------------ | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `upgrade`    | Pear link to the update drive. Supply a valid link even when updates are disabled.                         | Required                                           |
+| `name`       | The app's `productName`. Must match the directory in each [platform payload](#payload-layout).             | Required                                           |
+| `version`    | The running bundle's `package.json` version, used for update and [`minver` checks](#native-compatibility). | `'0.0.0-0'`                                        |
+| `updates`    | Set to `false` to disable automatic update checks.                                                         | `true`                                             |
+| `skipUpdate` | A sync or async callback. Return `true` to skip the current update check.                                  | No callback                                        |
+| `dir`        | Base directory for the runtime's files.                                                                    | The app's persistent directory from `bare-storage` |
+| `app`        | Directory where `applyUpdate()` installs `app.bundle`, `package.json` and assets.                          | `<dir>/pear-runtime/ota`                           |
+| `storage`    | App data directory exposed as `pear.storage`.                                                              | `<dir>/app-storage`                                |
+| `store`      | [Corestore](https://github.com/holepunchto/corestore) for the update drive.                                | A new store at `<dir>/pear-runtime/corestore`      |
+| `swarm`      | [Hyperswarm](https://github.com/holepunchto/hyperswarm) for replicating the update drive.                  | A new swarm                                        |
+
+> [!IMPORTANT]
+> When using [pear-runtime-react-native](https://github.com/holepunchto/pear-runtime-react-native#boot-control), keep the default `dir` and `app` unless your native loader uses matching paths. Changing these options only affects the worker.
+>
+> The native loader looks for updates in `pear-runtime/ota/` and records boot state in `pear-runtime/boot.json`. Both paths are relative to Application Support on iOS and `context.filesDir` on Android. To choose a different directory for app data alone, set `storage`.
+
+If you supply either `store` or `swarm`, you must supply both and handle replication and lifecycle yourself.
 
 #### `pear.storage`
 
-Suggested storage folder for app storage.
+The path your app can use to store its data.
 
 #### `pear.updater`
 
-Instance of [pear-runtime-updater](https://www.github.com/holepunchto/pear-runtime-updater)
+The [pear-runtime-updater](https://github.com/holepunchto/pear-runtime-updater) instance. Listen for `updated` on this object and call `await pear.updater.applyUpdate()` to install the downloaded bundle.
 
 #### `await pear.ready()`
 
-Awaits the open of the updater (p2p connections, drive open ...)
+Waits for the updater to open and the default swarm to start looking for peers. The first update check may still be in progress.
 
 #### `await pear.clearUpgradeDrive()`
 
-Clears cached upgrade content accumulated across updates. Call when the updater is idle; clears up disk space but the next update has to be downloaded fully instead of only the diff.
+Clears cached update content while retaining drive metadata. Call this when the updater is idle. The next update may need to download the full payload.
 
 #### `await pear.close()`
 
-Shut it down. You should do this when closing your app for best performance.
+Closes the updater and Corestore and destroys the Hyperswarm. This also applies to instances you supplied.
 
 ## Workers
 
@@ -188,6 +200,8 @@ Worker bundles are usually generated and gitignored, which means a CI or EAS che
 VERY EXPERIMENTAL, MOST DEFINITELY WILL CHANGE.
 
 Update listening and apply logic lives in [pear-runtime-updater](https://www.github.com/holepunchto/pear-runtime-updater).
+
+Publish releases in [increasing SemVer order](https://github.com/holepunchto/pear-runtime-react-native#version-synchronization). With the default OTA directory, `pear-mobile` reads `tried` from `pear-runtime/boot.json` at startup. After a fallback, it skips releases at or below that version. The updater checks again when the drive advances.
 
 First allocate a pear link if you haven't using [`pear`](https://github.com/holepunchto/pear):
 
@@ -278,7 +292,7 @@ npx pear-build \
 }
 ```
 
-The key is lowercase `minver`, nested under `updates`. It is not the payload version. `pear-mobile` reads it from the drive before downloading and skips the update on any client whose version is below it, emitting `minver-required`. Surfacing that to the user ("update available in the store") is the application's job, nothing is displayed by default.
+Before downloading the payload, the updater compares the running `version` with `updates.minver` from the same drive checkout. If `version` is lower, it skips the update and `pear` emits `minver-required` with `{ minver, version }`. Your app decides whether to prompt the user to install a newer store build.
 
 Leave `minver` alone for an ordinary JS-only payload. Raise it to the version of the native release that introduced the change when a payload needs a newer native build.
 
