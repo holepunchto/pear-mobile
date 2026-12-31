@@ -29,7 +29,7 @@ module.exports = class PearRuntime extends ReadyResource {
     const appPath = opts.app || path.join(opts.dir, 'pear-runtime', 'ota')
     const tried = readLastTriedVersion(opts.dir)
     if (!fs.existsSync(appPath)) fs.mkdirSync(appPath, { recursive: true, force: true })
-    this.updater = new PearRuntimeUpdater({
+    this.updater = new MobileUpdater({
       ...opts,
       app: appPath,
       skipUpdate: async () => {
@@ -44,7 +44,6 @@ module.exports = class PearRuntime extends ReadyResource {
       },
       checkMinVersion: true
     })
-    this.updater.on('updated', () => this._writeManifest())
     this.updater.on('minver-required', (update) => this.emit('minver-required', update))
 
     this.ready().catch(noop)
@@ -73,16 +72,25 @@ module.exports = class PearRuntime extends ReadyResource {
     await this.ready()
     return this.updater.drive.clearAll()
   }
+}
 
-  async _writeManifest() {
-    const co = this.updater.drive.checkout(this.updater.length)
-    const buffer = await co.get('/package.json')
-    if (!buffer) return
-    fs.writeFileSync(
-      path.join(this.updater.next, 'by-arch', host, 'app', this.updater.name, 'package.json'),
-      buffer
-    )
-    await co.close()
+class MobileUpdater extends PearRuntimeUpdater {
+  async applyUpdate() {
+    while (this.updated && !this.applied && this.bundled) {
+      const { next, length } = this
+      const co = this.drive.checkout(length)
+      let manifest
+      try {
+        manifest = await co.get('/package.json')
+      } finally {
+        await co.close()
+      }
+      if (next !== this.next) continue
+      if (this.applied) return
+      if (!manifest) throw new Error('Missing OTA package.json')
+      fs.writeFileSync(path.join(next, 'by-arch', host, 'app', this.name, 'package.json'), manifest)
+      return super.applyUpdate()
+    }
   }
 }
 

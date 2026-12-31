@@ -157,7 +157,7 @@ The path your app can use to store its data.
 
 #### `pear.updater`
 
-The [pear-runtime-updater](https://github.com/holepunchto/pear-runtime-updater) instance. Listen for `updated` on this object and call `await pear.updater.applyUpdate()` to install the downloaded bundle.
+The [pear-runtime-updater](https://github.com/holepunchto/pear-runtime-updater) instance. Once `updated` fires, you can call `await pear.updater.applyUpdate()` immediately. It reads `package.json` from the downloaded bundle's checkout and writes it beside `app.bundle` before swapping the directory into place.
 
 #### `await pear.ready()`
 

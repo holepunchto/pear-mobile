@@ -49,12 +49,44 @@ test('skips releases at or below the last tried version and accepts a newer rele
 
   await updater.drive.put('/package.json', Buffer.from('{"version":"0.2.1"}'))
   await updater.drive.put(payload, Buffer.from('fixed'))
-  const writeManifest = runtime._writeManifest.bind(runtime)
-  let written
-  runtime._writeManifest = () => (written = writeManifest())
+  let applying
+  updater.on('updated', () => (applying = updater.applyUpdate()))
   await updater._update()
-  await written
+  await applying
   t.is(updater.nextVersion, '0.2.1')
+  t.is(fs.readFileSync(path.join(updater.app, 'package.json'), 'utf8'), '{"version":"0.2.1"}')
+  t.is(fs.readFileSync(path.join(updater.app, 'app.bundle'), 'utf8'), 'fixed')
+})
+
+test('keeps the manifest paired with the bundle when a second update finishes during apply', async (t) => {
+  const { updater } = await createRuntime(t, { version: '1.0.0' })
+  updater.updates = true
+
+  async function stage(version) {
+    await updater.drive.put('/package.json', Buffer.from(JSON.stringify({ version, name: 'app' })))
+    await updater.drive.put(`/by-arch/${platform}-${arch}/app/app/app.bundle`, Buffer.from(version))
+    await updater._update()
+  }
+
+  await stage('1.0.1')
+  const checkout = updater.drive.checkout.bind(updater.drive)
+  updater.drive.checkout = (length) => {
+    updater.drive.checkout = checkout
+    const co = checkout(length)
+    const get = co.get.bind(co)
+    co.get = async (file) => {
+      await stage('1.0.2')
+      return get(file)
+    }
+    return co
+  }
+
+  await updater.applyUpdate()
+  t.is(fs.readFileSync(path.join(updater.app, 'app.bundle'), 'utf8'), '1.0.2')
+  t.alike(JSON.parse(fs.readFileSync(path.join(updater.app, 'package.json'))), {
+    version: '1.0.2',
+    name: 'app'
+  })
 })
 
 test('checks minver against the running version even when a newer version was tried', async (t) => {
